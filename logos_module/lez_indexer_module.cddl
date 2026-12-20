@@ -1,0 +1,140 @@
+; -- metadata --
+_module = "lez_indexer_module"
+
+; Logos Execution Zone (LEZ) v0.3.1 indexer module over `logos-sdk-cpp`.
+;
+; Wraps LEZ `v0.3.1` (`1a003bfbfb89fcf987f62975cd08a401169e1b8c`) `indexer_ffi`
+; and reuses upstream `lez-indexer-module@55cf6c7f` FFI-to-JSON marshalling.
+;
+; Placement: `process` (enforces `[G111]` one-instance-per-process).
+; Confinement (`LZ-C4`): requires `init.state_dir` at `_MODULE_init`; never
+; accepts a caller-supplied filesystem path (`config_path`). Configuration is
+; written strictly to `<state_dir>/indexer_config.json` (mode 0600), and
+; `reset_storage` is confined strictly to `<state_dir>/rocksdb-<channel_id>`
+; after validating `channel_id` against `^[A-Za-z0-9_-]{1,64}$`.
+
+; -- common types --
+
+lez_indexer.failure_code =
+  "invalid-argument" /
+  "not-started" /
+  "not-found" /
+  "ffi-error" /
+  "io-error" /
+  "too-large" /
+  "stopping"
+
+lez_indexer.failure = {
+  code: lez_indexer.failure_code,
+  ? operation_status: int64,
+  ? detail: tstr .size (1..256),
+}
+
+; -- lifecycle --
+
+; Structured configuration or validated IndexerConfig JSON (never a raw `config_path`).
+; The module writes the validated config strictly to `<state_dir>/indexer_config.json` (0600).
+lez_indexer.start_indexer_request =
+  {
+    channel_id: tstr .size (1..64),
+    bedrock_url: tstr .size (1..512),
+    ? consensus_info_polling_interval: tstr .size (1..64),
+    ? allow_chain_reset: bool,
+  } /
+  {
+    config_json: tstr .size (2..65536),
+  }
+
+lez_indexer.start_indexer_response =
+  { status: "ok", already_running: bool } /
+  { failure: lez_indexer.failure }
+
+lez_indexer.stop_indexer_request = {}
+
+lez_indexer.stop_indexer_response =
+  { status: "ok", was_running: bool } /
+  { failure: lez_indexer.failure }
+
+; Stop the indexer (if running) and delete `<state_dir>/rocksdb-<channel_id>`.
+; Never accepts a raw caller `config_path`.
+lez_indexer.reset_storage_request = {
+  channel_id: tstr .size (1..64),
+}
+
+lez_indexer.reset_storage_response =
+  { status: "ok", removed_entries: uint64 } /
+  { failure: lez_indexer.failure }
+
+; -- queries --
+
+; Account by id, accepting Base58 (canonical) or 32-byte hex.
+lez_indexer.get_account_request = {
+  account_id: tstr .size (1..128),
+}
+
+lez_indexer.get_account_response =
+  { value: tstr .size (1..1048576) } /
+  { failure: lez_indexer.failure }
+
+; Block by decimal block id.
+lez_indexer.get_block_by_id_request = {
+  block_id: tstr .size (1..32),
+}
+
+lez_indexer.get_block_by_id_response =
+  { value: tstr .size (1..4194304) } /
+  { failure: lez_indexer.failure }
+
+; Block by 32-byte hex hash (optionally 0x-prefixed).
+lez_indexer.get_block_by_hash_request = {
+  hash: tstr .size (1..128),
+}
+
+lez_indexer.get_block_by_hash_response =
+  { value: tstr .size (1..4194304) } /
+  { failure: lez_indexer.failure }
+
+; Transaction by 32-byte hex hash (optionally 0x-prefixed).
+lez_indexer.get_transaction_request = {
+  hash: tstr .size (1..128),
+}
+
+lez_indexer.get_transaction_response =
+  { value: tstr .size (1..4194304) } /
+  { failure: lez_indexer.failure }
+
+; Page of blocks: `before` = "" (or omitted) for the tip, else a decimal block id
+; to page back from; `limit` is the decimal max count.
+lez_indexer.get_blocks_request = {
+  ? before: tstr .size (0..32),
+  limit: tstr .size (1..32),
+}
+
+lez_indexer.get_blocks_response =
+  { value: tstr .size (1..4194304) } /
+  { failure: lez_indexer.failure }
+
+; Tip finalized block id as a bare decimal string.
+lez_indexer.get_last_finalized_block_id_request = {}
+
+lez_indexer.get_last_finalized_block_id_response =
+  { block_id: tstr .size (1..32) } /
+  { failure: lez_indexer.failure }
+
+; Current ingestion status JSON (`IndexerStatus`, schema owned by `indexer_core`).
+lez_indexer.get_status_request = {}
+
+lez_indexer.get_status_response =
+  { value: tstr .size (1..65536) } /
+  { failure: lez_indexer.failure }
+
+; Transactions touching `account_id` (Base58 or 32-byte hex), paginated by decimal `offset`/`limit`.
+lez_indexer.get_transactions_by_account_request = {
+  account_id: tstr .size (1..128),
+  offset: tstr .size (1..32),
+  limit: tstr .size (1..32),
+}
+
+lez_indexer.get_transactions_by_account_response =
+  { value: tstr .size (1..4194304) } /
+  { failure: lez_indexer.failure }
